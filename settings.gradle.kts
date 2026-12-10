@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "NexusForge"
+rootProject.name = "NexusForgeStudio"
 include(":app")

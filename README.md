@@ -1,4 +1,4 @@
-# Nexus Forge 2.0
+# Nexus Forge Studio 2.0
 
 An on-device AI coding agent for Android. It reads, searches, edits, moves and zips the files of a project
 (a private sandbox or a real folder you attach), talks to any OpenAI-compatible provider, and can reorganize a
@@ -49,7 +49,7 @@ A freshly generated debug key per CI run forces an uninstall each time. To avoid
 Optional secrets: `DEBUG_STORE_PASSWORD`, `DEBUG_KEY_ALIAS`, `DEBUG_KEY_PASSWORD`. Release signing uses
 `KEYSTORE_B64`, `STORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
 
-The application id is `com.nexusforge.studio`. Installing over a build of the earlier "Enhanced" branch keeps your
+The application id is `com.willykez.nexusforge`. Installing over a build of the earlier "Enhanced" branch keeps your
 providers, projects and chats. `scripts/rename_package.py` changes the id/package if you need your own.
 
 ## Layout

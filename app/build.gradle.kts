@@ -5,12 +5,12 @@ plugins {
 }
 
 android {
-    namespace = "com.nexusforge.studio"
+    namespace = "com.willykez.nexusforge"
     compileSdk = 34
 
     defaultConfig {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        applicationId = "com.nexusforge.studio"
+        applicationId = "com.willykez.nexusforge"
         minSdk = 26
         targetSdk = 34
         versionCode = 2
