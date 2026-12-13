@@ -44,6 +44,8 @@ data class RcComponent(
 }
 
 object RcTypes {
+    /** Child types that are only valid inside one particular parent. */
+    val CHILD_OF = mapOf("step" to setOf("steps", "form"), "tab" to setOf("tabs"))
     val INPUTS = setOf("switch", "checkbox", "radio", "dropdown", "slider", "textinput", "datepicker")
 }
 
@@ -76,6 +78,15 @@ data class ChartModel(val kind: String, val title: String, val unit: String, val
 data class DNode(val id: String, val label: String, val kind: String)
 data class DEdge(val from: String, val to: String, val label: String)
 data class DiagramModel(val title: String, val nodes: List<DNode>, val edges: List<DEdge>)
+
+data class StatItem(val label: String, val value: String, val delta: String, val caption: String)
+data class StatsModel(val title: String, val items: List<StatItem>)
+
+data class TimelineItem(val title: String, val body: String, val time: String, val status: String)
+data class TimelineModel(val title: String, val items: List<TimelineItem>)
+
+/** [align] is "left" | "center" | "right" per column; cells are Markdown inline text. */
+data class TableModel(val title: String, val headers: List<String>, val rows: List<List<String>>, val align: List<String>)
 
 data class ImageItem(val url: String, val alt: String, val caption: String)
 data class GalleryModel(val title: String, val images: List<ImageItem>)

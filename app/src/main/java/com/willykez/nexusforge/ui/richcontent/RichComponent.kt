@@ -70,7 +70,13 @@ fun RichComponent(c: RcComponent, modifier: Modifier = Modifier) {
             "progress" -> ProgressControl(c)
             "expandable" -> ExpandableView(c)
             "group" -> GroupView(c)
-            "step" -> RichChildren(c)
+            "step", "tab" -> RichChildren(c)
+            "columns" -> ColumnsView(c)
+            "tabs" -> TabsView(c)
+            "stats" -> StatsView(c)
+            "timeline" -> TimelineView(c)
+            "table" -> DataTableView(c)
+            "chips" -> ChipsView(c)
             "steps" -> StepsView(c, validate = false)
             "form" -> StepsView(c, validate = true)
             "summary" -> SummaryView(c)
@@ -108,19 +114,26 @@ fun GroupView(c: RcComponent) {
     if (nested) Column { body() } else RcCard { body() }
 }
 
+/** Tinted box with an icon and a title; shared by the `callout` component and Markdown alerts (`> [!NOTE]`). */
 @Composable
-fun CalloutView(c: RcComponent) {
-    val tone = c.str("tone", "info")
+fun CalloutBox(tone: String, title: String, content: @Composable () -> Unit) {
     val color = when (tone) { "warning" -> Color(0xFFF59E0B); "success" -> SuccessGreen; "error" -> ErrorRed; else -> MaterialTheme.colorScheme.primary }
     val icon = when (tone) { "warning" -> Icons.Default.Warning; "success" -> Icons.Default.Check; "error" -> Icons.Default.ErrorOutline; else -> Icons.Default.Info }
-    Surface(shape = RoundedCornerShape(12.dp), color = color.copy(alpha = 0.10f), border = BorderStroke(1.dp, color.copy(alpha = 0.5f)), modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = RoundedCornerShape(12.dp), color = color.copy(alpha = 0.10f), border = BorderStroke(1.dp, color.copy(alpha = 0.5f)), modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("callout-$tone")) {
         Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(icon, null, tint = color, modifier = Modifier.size(20.dp))
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (c.str("title").isNotBlank()) Text(c.str("title"), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
-                if (c.str("body").isNotBlank()) MarkdownText(c.str("body"), allowComponents = false)
+                if (title.isNotBlank()) Text(title, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium, color = color)
+                content()
             }
         }
+    }
+}
+
+@Composable
+fun CalloutView(c: RcComponent) {
+    CalloutBox(c.str("tone", "info"), c.str("title")) {
+        if (c.str("body").isNotBlank()) MarkdownText(c.str("body"), allowComponents = false)
     }
 }
 

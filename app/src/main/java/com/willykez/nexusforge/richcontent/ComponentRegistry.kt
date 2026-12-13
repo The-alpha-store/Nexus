@@ -58,7 +58,9 @@ object ComponentRegistry {
         put("panel", TypeAlias("group")); put("container", TypeAlias("group")); put("card", TypeAlias("group"))
         put("progressbar", TypeAlias("progress")); put("progress_bar", TypeAlias("progress"))
         put("images", TypeAlias("gallery")); put("image_gallery", TypeAlias("gallery"))
-        for (k in listOf("bar", "line", "pie")) {
+        put("grid", TypeAlias("columns")); put("kpi", TypeAlias("stats")); put("metrics", TypeAlias("stats"))
+        put("data_table", TypeAlias("table")); put("datatable", TypeAlias("table")); put("badges", TypeAlias("chips")); put("tags", TypeAlias("chips"))
+        for (k in ChartKinds.ALL) {
             put("${k}_chart", TypeAlias("chart", mapOf("kind" to Jv.Str(k))))
             put("${k}chart", TypeAlias("chart", mapOf("kind" to Jv.Str(k))))
         }
@@ -91,9 +93,18 @@ object ComponentRegistry {
         ComponentSpec("form", listOf(s("title", max = 120), s("submitLabel", max = 40), s("summaryTitle", max = 80), e("onSubmit", "local", "send"), l("steps")), children = setOf("*", "step"), check = ::checkSteps),
         ComponentSpec("summary", listOf(s("title", max = 80), ss("of"))),
         ComponentSpec("quiz", listOf(s("title", max = 120)), check = ::checkQuiz),
-        ComponentSpec("chart", listOf(e("kind", "bar", "line", "pie"), s("title", max = 120), s("unit", max = 12)), check = ::checkChart),
+        ComponentSpec("chart", listOf(e("kind", *ChartKinds.ALL.toTypedArray()), s("title", max = 120), s("unit", max = 12)), check = ::checkChart),
         ComponentSpec("flow", listOf(s("title", max = 120)), check = { c -> checkDiagram(c, false) }),
         ComponentSpec("network", listOf(s("title", max = 120)), check = { c -> checkDiagram(c, true) }),
+        ComponentSpec("columns", listOf(s("title", max = 120), n("count"), n("minWidth")), children = setOf("*")),
+        ComponentSpec("tabs", listOf(s("title", max = 120), l("tabs")), children = setOf("tab")),
+        ComponentSpec("tab", listOf(s("title", true, 40), t("body")), children = setOf("*"), bodyExpands = true),
+        ComponentSpec("stats", listOf(s("title", max = 120)), check = ::checkStats),
+        ComponentSpec("timeline", listOf(s("title", max = 120)), check = ::checkTimeline),
+        ComponentSpec("table", listOf(s("title", max = 120), b("sortable"), b("searchable")), check = ::checkTable),
+        ComponentSpec("chips", listOf(ss("items", true), e("tone", "neutral", "info", "success", "warning", "error"), s("title", max = 80))) { c ->
+            if ((c.props["items"] as? Jv.Arr)?.items.isNullOrEmpty()) c.fatal("chips needs at least one item")
+        },
         ComponentSpec("image", listOf(s("url", true, 2000, "src", "image"), s("alt", false, 200, "label"), s("caption", false, 300, "title"))) { c ->
             if (SafeUrl.image((c.props["url"] as? Jv.Str)?.s ?: "") == null) c.fatal("image needs an http or https URL")
         },
@@ -146,6 +157,21 @@ object ComponentRegistry {
         val warn = { m: String -> c.warn(m) }
         val m = ModelBuilders.diagram(c.raw, (c.props["title"] as? Jv.Str)?.s ?: "", network, warn)
         if (m == null) c.fatal("${c.type} needs nodes") else c.data = m
+    }
+
+    private fun checkStats(c: CheckCtx) {
+        val m = ModelBuilders.stats(c.raw, (c.props["title"] as? Jv.Str)?.s ?: "")
+        if (m == null) c.fatal("stats needs items with a label and a value") else c.data = m
+    }
+
+    private fun checkTimeline(c: CheckCtx) {
+        val m = ModelBuilders.timeline(c.raw, (c.props["title"] as? Jv.Str)?.s ?: "")
+        if (m == null) c.fatal("timeline needs items with a title") else c.data = m
+    }
+
+    private fun checkTable(c: CheckCtx) {
+        val m = ModelBuilders.table(c.raw, (c.props["title"] as? Jv.Str)?.s ?: "")
+        if (m == null) c.fatal("table needs headers and at least one row") else c.data = m
     }
 
     private fun checkGallery(c: CheckCtx) {

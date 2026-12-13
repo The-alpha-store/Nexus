@@ -64,6 +64,22 @@ fun MathNode(t: Tex, size: TextUnit, color: Color) {
                 }
             }
         }
+        is Tex.Matrix -> {
+            val cols = t.rows.maxOf { it.size }
+            val leftAlign = t.left == "{" && t.right.isEmpty() || t.left.isEmpty() && t.right.isEmpty()
+            val bracketSize = size * (1f + 0.5f * (t.rows.size - 1)).coerceAtMost(3.2f)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (t.left.isNotEmpty()) Text(t.left, fontSize = bracketSize, color = color, fontFamily = FontFamily.Serif)
+                Row(Modifier.padding(horizontal = 2.dp), horizontalArrangement = Arrangement.spacedBy(with(LocalDensity.current) { (size * 0.9f).toDp() })) {
+                    for (col in 0 until cols) {
+                        Column(horizontalAlignment = if (leftAlign) Alignment.Start else Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            for (row in t.rows) { val cell = row.getOrNull(col); if (cell != null) MathNode(cell, size, color) else Spacer(Modifier.padding(top = with(LocalDensity.current) { size.toDp() })) }
+                        }
+                    }
+                }
+                if (t.right.isNotEmpty()) Text(t.right, fontSize = bracketSize, color = color, fontFamily = FontFamily.Serif)
+            }
+        }
         is Tex.Over -> Box(Modifier.padding(top = 3.dp).drawBehind { drawLine(color, Offset(0f, 0f), Offset(this.size.width, 0f), strokeWidth = 1.5f) }) { MathNode(t.content, size, color) }
         is Tex.Sqrt -> Row(verticalAlignment = Alignment.CenterVertically) {
             if (t.index != null) MathNode(t.index, small, color)

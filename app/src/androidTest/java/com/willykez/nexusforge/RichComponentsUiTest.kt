@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -327,5 +328,99 @@ class RichComponentsUiTest {
         show("```json\n{\"type\":\"switch\",\"label\":\"x\"}\n```")
         rule.onAllNodesWithTag("switch-0").assertCountEquals(0)
         rule.onAllNodesWithTag("rc-fallback").assertCountEquals(0)
+    }
+}
+
+/** Layout and rendering additions: tabs, columns, stats, timeline, sortable table, charts, alerts, details, matrices. */
+class LayoutRenderingUiTest {
+    @get:Rule val rule = createComposeRule()
+    private val store = ComponentStateStore()
+    private fun fence(json: String) = "```ui\n$json\n```"
+
+    private fun show(markdown: String) {
+        rule.setContent {
+            MaterialTheme { CompositionLocalProvider(LocalLiveState provides LiveState(store), LocalChatActions provides ChatActions()) { Column { MarkdownText(markdown, messageId = "m1") } } }
+        }
+    }
+
+    @Test fun tabsSwitchContentAndRememberTheSelection() {
+        show(fence("""{"type":"tabs","id":"t","children":[
+          {"type":"tab","title":"Alpha","body":"alpha body"},
+          {"type":"tab","title":"Beta","children":[{"type":"switch","id":"sw","label":"Inside beta"}]}]}"""))
+        rule.onNodeWithText("alpha body").assertIsDisplayed()
+        rule.onNodeWithTag("tab-t-1").performClick()
+        rule.onNodeWithTag("sw").performClick()
+        rule.onAllNodesWithText("alpha body").assertCountEquals(0)
+        assertEquals(true, store.get<Boolean>(ComponentStateStore.key("m1", "c0", "sw")))
+        rule.onNodeWithTag("tab-t-0").performClick()
+        rule.onNodeWithTag("tab-t-1").performClick()
+        rule.onNodeWithTag("sw").assertIsDisplayed()
+    }
+
+    @Test fun columnsRenderEveryChild() {
+        show(fence("""{"type":"columns","id":"c","count":2,"children":[{"type":"stats","items":[{"label":"One","value":"1"}]},{"type":"stats","items":[{"label":"Two","value":"2"}]}]}"""))
+        rule.onNodeWithTag("columns-c").assertIsDisplayed()
+        rule.onNodeWithTag("stat-One").assertIsDisplayed()
+        rule.onNodeWithTag("stat-Two").assertIsDisplayed()
+    }
+
+    @Test fun statsShowValueAndDelta() {
+        show(fence("""{"type":"stats","items":[{"label":"Pass rate","value":"82%","delta":"+4%"}]}"""))
+        rule.onNodeWithText("82%").assertIsDisplayed()
+        rule.onNodeWithText("+4%").assertIsDisplayed()
+    }
+
+    @Test fun timelineShowsEveryEvent() {
+        show(fence("""{"type":"timeline","id":"tl","items":[{"title":"Design","time":"Jan","status":"done"},{"title":"Build","status":"active"},{"title":"Ship"}]}"""))
+        rule.onNodeWithText("Design").assertIsDisplayed()
+        rule.onNodeWithText("Build").assertIsDisplayed()
+        rule.onNodeWithText("Ship").assertIsDisplayed()
+    }
+
+    @Test fun tableSortsOnHeaderTapAndFilters() {
+        show(fence("""{"type":"table","id":"tb","searchable":true,"columns":["Name","Score"],"rows":[["Ann","90"],["Bob","7"],["Cy","100"]]}"""))
+        rule.onNodeWithTag("table-cell-tb-0-0").assertTextContains("Ann")
+        rule.onNodeWithTag("table-header-tb-1").performClick()            // score ascending, numeric
+        rule.onNodeWithTag("table-cell-tb-0-0").assertTextContains("Bob")
+        rule.onNodeWithTag("table-header-tb-1").performClick()            // descending
+        rule.onNodeWithTag("table-cell-tb-0-0").assertTextContains("Cy")
+        rule.onNodeWithTag("table-filter-tb").performTextInput("an")
+        rule.onNodeWithTag("table-count-tb").assertTextContains("1 of 3")
+        rule.onNodeWithTag("table-cell-tb-0-0").assertTextContains("Ann")
+        rule.onNodeWithTag("table-filter-tb").performTextInput("zzz")
+        rule.onNodeWithTag("table-empty-tb").assertIsDisplayed()
+    }
+
+    @Test fun everyChartKindRenders() {
+        val kinds = listOf("bar", "line", "area", "stacked", "hbar", "pie", "donut")
+        show(kinds.joinToString("\n") { fence("""{"type":"chart","id":"$it","kind":"$it","title":"T $it","labels":["a","b","c"],"series":[{"name":"x","values":[3,5,2]},{"name":"y","values":[1,2,4]}]}""") })
+        for (k in kinds) rule.onNodeWithTag("chart-$k").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun githubAlertsRenderAsCallouts() {
+        show("> [!WARNING]\n> Back up first.\n\n> [!TIP] Pro tip\n> Use tabs.")
+        rule.onNodeWithTag("callout-warning").assertIsDisplayed()
+        rule.onNodeWithTag("callout-success").assertIsDisplayed()
+        rule.onNodeWithText("Pro tip").assertIsDisplayed()
+    }
+
+    @Test fun detailsBlockOpensAndCloses() {
+        show("<details>\n<summary>More</summary>\nhidden text\n</details>")
+        rule.onAllNodesWithText("hidden text").assertCountEquals(0)
+        rule.onNodeWithText("More").performClick()
+        rule.onNodeWithText("hidden text").assertIsDisplayed()
+        rule.onNodeWithText("More").performClick()
+        rule.onAllNodesWithText("hidden text").assertCountEquals(0)
+    }
+
+    @Test fun matricesAndCasesRenderAsDisplayMath() {
+        show("\$\$\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}\$\$\n\n\$\$f(x)=\\begin{cases} 1 & x>0 \\\\ 0 & x\\le 0 \\end{cases}\$\$")
+        rule.onAllNodesWithTag("math-block").assertCountEquals(2)
+    }
+
+    @Test fun chipsAndEmojiAndHighlight() {
+        show(fence("""{"type":"chips","id":"ch","items":["Kotlin","Compose"],"tone":"info"}""") + "\n\nShip it :rocket: with ==care==")
+        rule.onNodeWithText("Kotlin").assertIsDisplayed()
+        rule.onNodeWithText("Ship it 🚀 with care", substring = true).assertIsDisplayed()
     }
 }

@@ -53,7 +53,7 @@ object ComponentValidator {
             if (depth > MAX_DEPTH) return bad("components nested too deeply (max $MAX_DEPTH)")
             val rawType = o.str("type")?.trim()?.lowercase() ?: return bad("missing \"type\"")
             val (spec, extra) = ComponentRegistry.resolve(rawType) ?: return bad("unsupported component type \"$rawType\"")
-            if (spec.type == "step" && parentType != "steps" && parentType != "form") return bad("\"step\" is only valid inside steps or form")
+            RcTypes.CHILD_OF[spec.type]?.let { allowed -> if (parentType !in allowed) return bad("\"${spec.type}\" is only valid inside ${allowed.joinToString(" or ")}") }
 
             val version = when (val v = o.map["version"] ?: o.map["v"]) {
                 null -> RcSchema.VERSION
@@ -95,7 +95,11 @@ object ComponentValidator {
                 if (nodes >= MAX_NODES) { issues += RcIssue(path, "too many components; the rest were dropped (max $MAX_NODES)", false); break }
                 val ko = k as? Jv.Obj
                 if (ko == null) { issues += RcIssue("$path.children[$i]", "child is not an object", false); continue }
-                node(ko, "$path.children[$i]", depth + 1, spec.type)?.let { children += it }
+                val child = node(ko, "$path.children[$i]", depth + 1, spec.type) ?: continue
+                val allowed = spec.children ?: emptySet()
+                if (child.type != "invalid" && "*" !in allowed && child.type !in allowed) {
+                    children += invalid("$path.children[$i]", child.type, "${spec.type} only accepts ${allowed.joinToString(" or ")}, not ${child.type}")
+                } else children += child
             }
 
             // legacy `steps: [{title, body, children?}]` on steps/form becomes real `step` children
@@ -107,6 +111,15 @@ object ComponentValidator {
                     node(withType, "$path.steps[$i]", depth + 1, spec.type)?.let { children += it }
                 }
                 if (spec.type == "steps" && children.isEmpty()) { if (isRoot) { issues += RcIssue(path, "steps needs at least one step", true); return null } }
+            }
+
+            // legacy `tabs: [{title, body|children}]` becomes real `tab` children
+            if (spec.type == "tabs" && children.none { it.type == "tab" }) {
+                for ((i, tb) in (merged["tabs"] as? Jv.Arr)?.items.orEmpty().take(8).withIndex()) {
+                    val to = tb as? Jv.Obj ?: continue
+                    node(Jv.Obj(mapOf("type" to Jv.Str("tab")) + to.map), "$path.tabs[$i]", depth + 1, spec.type)?.let { children += it }
+                }
+                if (children.isEmpty()) { if (isRoot) { issues += RcIssue(path, "tabs needs at least one tab", true); return null } }
             }
 
             // a body that contains ```ui fences becomes text + nested components (ordered)

@@ -18,6 +18,8 @@ sealed interface Tex {
     data class Over(val content: Tex) : Tex
     data class Sqrt(val content: Tex, val index: Tex?) : Tex
     data class Space(val em: Float) : Tex
+    /** pmatrix / bmatrix / cases / aligned … : [left] and [right] are the delimiters ("" for none). */
+    data class Matrix(val rows: List<List<Tex>>, val left: String, val right: String) : Tex
 }
 
 enum class ScriptPos { NORMAL, SUP, SUB }
@@ -43,6 +45,12 @@ object Latex {
     private val SPACES = mapOf("quad" to 1f, "qquad" to 2f, "," to 0.17f, ";" to 0.28f, ":" to 0.22f, "!" to 0f, " " to 0.25f, "enspace" to 0.5f)
     /** Binary operators and relations get a thin space on both sides, as in TeX. */
     private val SPACED = setOf("·", "×", "÷", "±", "∓", "≤", "≥", "≠", "≈", "≡", "∼", "∝", "∈", "∉", "⊂", "⊆", "⊃", "∪", "∩", "→", "←", "↔", "⇒", "⇐", "⇔", "∧", "∨", "⊕", "⊗", "≪", "≫", "∖", "=", "+", "−", "<", ">")
+    private val BLACKBOARD = mapOf('R' to 'ℝ', 'N' to 'ℕ', 'Z' to 'ℤ', 'Q' to 'ℚ', 'C' to 'ℂ', 'P' to 'ℙ', 'H' to 'ℍ')
+    private val ENVIRONMENTS = mapOf(
+        "matrix" to ("" to ""), "pmatrix" to ("(" to ")"), "bmatrix" to ("[" to "]"), "Bmatrix" to ("{" to "}"),
+        "vmatrix" to ("|" to "|"), "Vmatrix" to ("‖" to "‖"), "cases" to ("{" to ""), "array" to ("" to ""), "tabular" to ("" to ""),
+        "aligned" to ("" to ""), "align" to ("" to ""), "align*" to ("" to ""), "gathered" to ("" to ""), "split" to ("" to "")
+    )
     private val COMBINING = mapOf("hat" to "\u0302", "vec" to "\u20D7", "tilde" to "\u0303", "dot" to "\u0307", "ddot" to "\u0308", "check" to "\u030C", "acute" to "\u0301", "grave" to "\u0300")
 
     fun parse(src: String): Tex = P(src).parseRow(null).let { if (it.items.size == 1) it.items[0] else it }
@@ -128,6 +136,33 @@ object Latex {
             }
         }
 
+        /** \begin{env} … \end{env}; cells split on & and rows on \\ (outside braces). */
+        private fun environment(): Tex? {
+            val name = rawGroup().trim()
+            val delims = ENVIRONMENTS[name] ?: run { return null }
+            if (name == "array" || name == "tabular") { skipSpaces(); if (i < s.length && s[i] == '{') rawGroup() }
+            val end = s.indexOf("\\end{$name}", i)
+            val body = if (end < 0) s.substring(i) else s.substring(i, end)
+            i = if (end < 0) s.length else end + "\\end{$name}".length
+            val rows = splitTop(body, "\\\\").map { it.trim() }.filter { it.isNotEmpty() }.take(12).map { row ->
+                splitTop(row, "&").take(8).map { cell -> P(cell.trim()).parseRow(null).simple() }
+            }
+            if (rows.isEmpty()) return null
+            return Tex.Matrix(rows, delims.first, delims.second)
+        }
+
+        private fun splitTop(src: String, sep: String): List<String> {
+            val out = ArrayList<String>(); var depth = 0; var st = 0; var k = 0
+            while (k < src.length) {
+                val c = src[k]
+                if (c == '{') depth++ else if (c == '}') depth--
+                if (depth == 0 && src.startsWith(sep, k)) { out += src.substring(st, k); k += sep.length; st = k; continue }
+                k++
+            }
+            out += src.substring(st)
+            return out
+        }
+
         private fun spaced(r: Tex.Run): Tex =
             if (r.text in SPACED) Tex.Row(listOf(Tex.Space(0.17f), r, Tex.Space(0.17f))) else r
 
@@ -164,10 +199,15 @@ object Latex {
                 "underline" -> group()
                 "text", "mathrm", "textrm", "mbox", "operatorname", "textit", "mathit", "textsf" -> Tex.Run(rawGroup(), name == "textit" || name == "mathit")
                 "textbf", "mathbf", "boldsymbol", "bm" -> Tex.Run(rawGroup(), false)
-                "mathbb", "mathcal", "mathscr", "mathfrak" -> Tex.Run(rawGroup(), false)
+                "mathbb" -> Tex.Run(rawGroup().map { BLACKBOARD[it]?.toString() ?: it.toString() }.joinToString(""), false)
+                "mathcal", "mathscr", "mathfrak" -> Tex.Run(rawGroup(), true)
                 "left", "right", "big", "Big", "bigg", "Bigg" -> {
                     if (i < s.length) { val d = s[i]; if (d == '.') { i++; null } else if (d == '\\') { command() } else { i++; Tex.Run(d.toString(), false) } } else null
                 }
+                "binom", "dbinom", "tbinom" -> { val n = group(); val k = group(); Tex.Matrix(listOf(listOf(n), listOf(k)), "(", ")") }
+                "begin" -> environment()
+                "end" -> { rawGroup(); null }
+                "hline", "midrule", "toprule", "bottomrule", "centering" -> null
                 "limits", "nolimits", "displaystyle", "textstyle", "scriptstyle" -> null
                 in COMBINING.keys -> { val g = group(); Tex.Row(listOf(g, Tex.Run(COMBINING.getValue(name), false))) }
                 else -> Tex.Run("\\$name", false)
@@ -209,6 +249,14 @@ object Latex {
             is Tex.Over -> {
                 val inner = ArrayList<MathSpan>(); flattenInto(t.content, pos, inner)
                 for (sp in inner) out += sp.copy(text = sp.text.map { ch -> if (ch.isWhitespace()) ch.toString() else "$ch\u0305" }.joinToString(""))
+            }
+            is Tex.Matrix -> {
+                out += MathSpan(t.left, false, pos)
+                t.rows.forEachIndexed { ri, row ->
+                    if (ri > 0) out += MathSpan("; ", false, pos)
+                    row.forEachIndexed { ci, cell -> if (ci > 0) out += MathSpan(", ", false, pos); flattenInto(cell, pos, out) }
+                }
+                out += MathSpan(t.right, false, pos)
             }
             is Tex.Sqrt -> { out += MathSpan("√", false, pos); out += MathSpan("(", false, pos); flattenInto(t.content, pos, out); out += MathSpan(")", false, pos) }
         }

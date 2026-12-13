@@ -23,6 +23,10 @@ sealed interface MdNode {
     data class Math(val tex: String) : MdNode
     /** One image, or several consecutive images (a gallery). */
     data class Images(val images: List<MdImage>) : MdNode
+    /** GitHub-style alert: `> [!NOTE]`. [tone] is info | success | warning | error. */
+    data class Alert(val tone: String, val title: String, val lines: List<String>) : MdNode
+    /** HTML `<details><summary>…</summary>…</details>`; [body] is Markdown. */
+    data class Details(val summary: String, val body: String, val open: Boolean) : MdNode
 }
 
 sealed interface Inline {
@@ -60,6 +64,11 @@ object MdParser {
             if (line.isBlank()) { i++; continue }
             val t = line.trim()
 
+            if (t.startsWith("<details", ignoreCase = true)) {
+                val d = parseDetails(lines, i)
+                if (d != null) { out += d.first; i += d.second; continue }
+            }
+
             // display math: $$ … $$ on one line, or spanning lines; also \[ … \]
             if (t.startsWith("$$") || t.startsWith("\\[")) {
                 val open = if (t.startsWith("$$")) "$$" else "\\["
@@ -96,7 +105,7 @@ object MdParser {
             if (QUOTE.matches(line)) {
                 val q = ArrayList<String>()
                 while (i < lines.size) { val m = QUOTE.matchEntire(lines[i]) ?: break; q += m.groupValues[1]; i++ }
-                out += MdNode.Quote(q); continue
+                out += asAlert(q) ?: MdNode.Quote(q); continue
             }
 
             val img = IMAGE_LINE.matchEntire(line)
@@ -125,6 +134,44 @@ object MdParser {
             out += splitInlineImages(line.trimEnd()); i++
         }
         return out
+    }
+
+    private val ALERT = Regex("^\\[!([A-Za-z]+)]\\s*(.*)$")
+    private val ALERT_TONES = mapOf(
+        "NOTE" to "info", "INFO" to "info", "IMPORTANT" to "info", "TIP" to "success", "SUCCESS" to "success",
+        "WARNING" to "warning", "CAUTION" to "error", "DANGER" to "error"
+    )
+
+    /** `> [!NOTE]` / `> [!WARNING] Custom title` followed by quote lines. */
+    fun asAlert(quote: List<String>): MdNode.Alert? {
+        val m = ALERT.matchEntire(quote.firstOrNull()?.trim() ?: return null) ?: return null
+        val kind = m.groupValues[1].uppercase()
+        val tone = ALERT_TONES[kind] ?: return null
+        val title = m.groupValues[2].trim().ifEmpty { kind.lowercase().replaceFirstChar { it.uppercase() } }
+        return MdNode.Alert(tone, title, quote.drop(1))
+    }
+
+    private val SUMMARY = Regex("<summary[^>]*>([\\s\\S]*?)</summary>", RegexOption.IGNORE_CASE)
+
+    /** Reads a (possibly nested) details block. An unclosed one (still streaming) is returned with what has arrived. */
+    fun parseDetails(lines: List<String>, start: Int): Pair<MdNode.Details, Int>? {
+        var depth = 0; var j = start
+        val buf = StringBuilder()
+        while (j < lines.size) {
+            val l = lines[j]
+            depth += Regex("<details", RegexOption.IGNORE_CASE).findAll(l).count()
+            depth -= Regex("</details>", RegexOption.IGNORE_CASE).findAll(l).count()
+            buf.append(l).append('\n'); j++
+            if (depth <= 0) break
+        }
+        var text = buf.toString()
+        val open = Regex("^\\s*<details[^>]*\\bopen\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        val summary = SUMMARY.find(text)?.groupValues?.get(1)?.trim()?.replace(Regex("\\s+"), " ").orEmpty()
+        text = SUMMARY.replaceFirst(text, "")
+        text = text.replaceFirst(Regex("^\\s*<details[^>]*>", RegexOption.IGNORE_CASE), "")
+        val last = text.lastIndexOf("</details>", ignoreCase = true)
+        if (last >= 0) text = text.substring(0, last)
+        return MdNode.Details(summary.ifEmpty { "Details" }, text.trim('\n', ' '), open) to (j - start)
     }
 
     private fun indentOf(ws: String) = ws.replace("\t", "    ").length
@@ -201,7 +248,7 @@ object InlineParser {
     private fun parse(s: String, depth: Int): List<Inline> {
         val out = ArrayList<Inline>()
         val text = StringBuilder()
-        fun flush() { if (text.isNotEmpty()) { out += Inline.Text(text.toString()); text.setLength(0) } }
+        fun flush() { if (text.isNotEmpty()) { out += Inline.Text(Emoji.expand(text.toString())); text.setLength(0) } }
         fun nested(inner: String) = if (depth >= MAX_DEPTH) listOf<Inline>(Inline.Text(inner)) else parse(inner, depth + 1)
         var i = 0
         while (i < s.length) {
@@ -266,6 +313,19 @@ object InlineParser {
                 val close = findClose(s, i + 2, '~', 2)
                 if (close > i + 2) { flush(); out += Inline.Strike(nested(s.substring(i + 2, close))); i = close + 2; continue }
             }
+            if (c == '=' && s.startsWith("==", i) && i + 2 < s.length && !s[i + 2].isWhitespace() && s[i + 2] != '=') {
+                val close = s.indexOf("==", i + 2)
+                if (close > i + 2 && !s[close - 1].isWhitespace()) { flush(); out += Inline.Mark(nested(s.substring(i + 2, close))); i = close + 2; continue }
+            }
+            if ((c == '~' || c == '^') && !(c == '~' && s.startsWith("~~", i))) {
+                val close = tightClose(s, i + 1, c)
+                if (close > 0) {
+                    flush()
+                    val inner = nested(s.substring(i + 1, close))
+                    out += if (c == '~') Inline.Sub(inner) else Inline.Sup(inner)
+                    i = close + 1; continue
+                }
+            }
             if (c == 'h' && (s.startsWith("http://", i) || s.startsWith("https://", i)) && (i == 0 || !s[i - 1].isLetterOrDigit())) {
                 var e = i; while (e < s.length && !s[e].isWhitespace() && s[e] != '<') e++
                 while (e > i && s[e - 1] in ".,;:!?)]}'\"") e--
@@ -275,6 +335,19 @@ object InlineParser {
         }
         flush()
         return out
+    }
+
+    /** H~2~O / x^2^ : the span may not contain whitespace or another marker, so prose with a stray ^ or ~ is left alone. */
+    private fun tightClose(s: String, from: Int, ch: Char): Int {
+        if (from >= s.length || s[from].isWhitespace() || s[from] == ch) return -1
+        var j = from
+        while (j < s.length && j - from <= 24) {
+            val c = s[j]
+            if (c == ch) return if (j > from) j else -1
+            if (c.isWhitespace() || c == '`' || c == '$' || c == '[' || c == '*') return -1
+            j++
+        }
+        return -1
     }
 
     private class LinkHit(val label: String, val url: String, val end: Int)
@@ -396,4 +469,20 @@ object InlineParser {
         }
         return -1
     }
+}
+
+
+/** A small set of the shortcodes models like to use. Unknown `:names:` are left exactly as written. */
+object Emoji {
+    private val MAP = mapOf(
+        "smile" to "😄", "grin" to "😁", "joy" to "😂", "wink" to "😉", "heart" to "❤️", "thumbsup" to "👍", "+1" to "👍", "-1" to "👎",
+        "tada" to "🎉", "rocket" to "🚀", "fire" to "🔥", "star" to "⭐", "sparkles" to "✨", "warning" to "⚠️", "check" to "✅",
+        "white_check_mark" to "✅", "x" to "❌", "bulb" to "💡", "memo" to "📝", "book" to "📖", "books" to "📚", "lock" to "🔒",
+        "key" to "🔑", "gear" to "⚙️", "wrench" to "🔧", "hammer" to "🔨", "bug" to "🐛", "zap" to "⚡", "computer" to "💻",
+        "globe_with_meridians" to "🌐", "link" to "🔗", "pushpin" to "📌", "mag" to "🔍", "eyes" to "👀", "thinking" to "🤔",
+        "point_right" to "👉", "arrow_right" to "➡️", "clock" to "🕒", "calendar" to "📅", "chart_with_upwards_trend" to "📈",
+        "package" to "📦", "folder" to "📁", "file_folder" to "📁", "shield" to "🛡️", "construction" to "🚧", "100" to "💯"
+    )
+    private val RE = Regex(":([a-z0-9_+-]{1,32}):")
+    fun expand(s: String): String = if (s.indexOf(':') < 0) s else RE.replace(s) { m -> MAP[m.groupValues[1]] ?: m.value }
 }

@@ -1,6 +1,12 @@
 package com.willykez.nexusforge.ui.markdown
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.ui.draw.rotate
+import com.willykez.nexusforge.ui.richcontent.CalloutBox
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.BaselineShift
@@ -30,7 +36,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.HorizontalDivider
@@ -76,7 +81,6 @@ import androidx.compose.runtime.setValue
 
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -314,6 +318,20 @@ private fun AnnotatedString.Builder.appendMath(tex: String) {
     }
 }
 
+/** Inline Markdown (bold, code, links, math, sub/sup…) for other components: table cells, stat tiles, timeline text. */
+@Composable
+fun MarkdownInline(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.bodyMedium,
+    fontWeight: FontWeight? = null
+) {
+    val bg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+    val link = MaterialTheme.colorScheme.primary
+    val rendered = remember(text, bg, link) { renderInline(text, bg, link) }
+    LinkText(text = rendered, modifier = modifier, style = style, fontWeight = fontWeight)
+}
+
 /* -------------------------------------------------------------------------- */
 /* Tables                                                                     */
 /* -------------------------------------------------------------------------- */
@@ -454,6 +472,27 @@ private fun MarkdownTextBlock(content: String, codeBackground: Color, linkColor:
                             for (line in node.lines) if (line.isNotBlank()) {
                                 LinkText(text = renderInline(line, codeBackground, linkColor), style = body, fontStyle = FontStyle.Italic)
                             }
+                        }
+                    }
+                }
+
+                is MdNode.Alert -> CalloutBox(node.tone, node.title) {
+                    if (node.lines.any { it.isNotBlank() }) MarkdownText(node.lines.joinToString("\n"), allowComponents = false)
+                }
+
+                is MdNode.Details -> {
+                    var open by rememberSaveable(node.summary) { mutableStateOf(node.open) }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).animateContentSize()
+                    ) {
+                        Column {
+                            Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(node.summary, style = body, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                                Icon(Icons.Default.ExpandMore, if (open) "Collapse" else "Expand", modifier = Modifier.size(20.dp).rotate(if (open) 180f else 0f))
+                            }
+                            if (open && node.body.isNotBlank()) Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp)) { MarkdownText(node.body, allowComponents = false) }
                         }
                     }
                 }

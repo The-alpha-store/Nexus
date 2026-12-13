@@ -184,13 +184,18 @@ object ToolRegistry {
             summary {title,of:[ids]} shows the live values of the controls in the same group (put it inside that group).
             quiz {title,questions:[{question,options,correct (0-based index),explanation}]} is a full multi-question quiz with
             navigation, scoring, explanations and restart (one quiz block holds all questions).
-            chart {kind:bar|line|pie,title,unit,labels,series:[{name,values}]}; for a dataset dropdown use
+            chart {kind:bar|line|area|stacked|hbar|pie|donut,title,unit,labels,series:[{name,values}]} (hbar suits long labels on a phone); for a dataset dropdown use
             "views":[{name,labels,series}] instead of labels/series.
             flow {nodes:[{id,label}],edges:[{from,to,label}]} or {steps:["A","B"]}; network {nodes:[{id,label,
             kind:router|switch|server|pc|cloud|firewall}],edges:[{from,to,label}]} for topologies.
             image {url,alt,caption} / gallery {images:[{url,alt,caption}]} with https URLs only (Markdown ![alt](https://..) works too).
             demux and mux are complete interactive logic labs with truth tables: emit just {"type":"demux"} or {"type":"mux"}
             and do not rebuild them from switches.
+            Layout: columns {count,minWidth,children} puts components side by side (fewer columns on a narrow screen); tabs {children:[{"type":"tab",
+            "title":"..","children":[...]}]}; stats {items:[{label,value,delta,caption}]} for KPI tiles; timeline {items:[{title,time,body,
+            status:done|active|pending}]}; table {columns,rows,searchable} (tap a header to sort); chips {items,tone}.
+            Markdown extras: > [!NOTE] / [!TIP] / [!WARNING] / [!CAUTION] alerts, <details><summary>..</summary>..</details>, ==highlight==,
+            H~2~O, x^2^, :rocket: style emoji, and LaTeX matrices (\begin{pmatrix}..\end{pmatrix}) and cases.
             Math: write $...$ for inline and $$...$$ for display equations in normal Markdown. Tables are normal Markdown tables.
             Never put code the user must copy inside components; use normal code blocks. Links are ordinary Markdown [text](https://...).
         """.trimIndent()

@@ -24,7 +24,7 @@ object ModelBuilders {
 
     fun chart(raw: Map<String, Jv>, kindIn: String, title: String, unit: String): ChartModel? {
         val o = Jv.Obj(raw)
-        val kind = (o.first("kind", "chartType", "chart_type", "style") as? Jv.Str)?.s?.lowercase()?.takeIf { it in setOf("bar", "line", "pie") } ?: kindIn
+        val kind = (o.first("kind", "chartType", "chart_type", "style") as? Jv.Str)?.s?.lowercase()?.takeIf { it in ChartKinds.ALL } ?: kindIn
         val views = ArrayList<ChartDataset>()
         val viewSource = (o.map["views"] as? Jv.Arr)?.items
             ?: (o.map["datasets"] as? Jv.Arr)?.items?.takeIf { it.isNotEmpty() && it.all { d -> d is Jv.Obj && (d.map.containsKey("series") || d.map.containsKey("labels")) } }
@@ -169,6 +169,63 @@ object ModelBuilders {
     }
 
     private fun kindOk(k: String) = k in NODE_KINDS
+
+    // ---- stats / timeline / table ----------------------------------------------------------------
+
+    fun stats(raw: Map<String, Jv>, title: String): StatsModel? {
+        val o = Jv.Obj(raw)
+        val items = ((o.first("items", "stats", "metrics", "kpis") as? Jv.Arr)?.items ?: emptyList()).take(12).mapNotNull {
+            val io = it as? Jv.Obj ?: return@mapNotNull null
+            val value = io.first("value", "number", "amount").text(40) ?: return@mapNotNull null
+            val label = io.first("label", "title", "name").text(60) ?: return@mapNotNull null
+            StatItem(label, value, io.first("delta", "change", "trend").text(24).orEmpty(), io.first("caption", "note", "description").text(80).orEmpty())
+        }
+        return items.takeIf { it.isNotEmpty() }?.let { StatsModel(title, it) }
+    }
+
+    fun timeline(raw: Map<String, Jv>, title: String): TimelineModel? {
+        val o = Jv.Obj(raw)
+        val items = ((o.first("items", "events", "steps") as? Jv.Arr)?.items ?: emptyList()).take(24).mapNotNull {
+            when (it) {
+                is Jv.Obj -> TimelineItem(
+                    it.first("title", "label", "name", "event").text(120) ?: return@mapNotNull null,
+                    it.first("body", "description", "text", "detail").text(600).orEmpty(),
+                    it.first("time", "date", "when", "year").text(40).orEmpty(),
+                    it.first("status", "state").text(20)?.lowercase().orEmpty()
+                )
+                is Jv.Str -> TimelineItem(it.s.take(120), "", "", "")
+                else -> null
+            }
+        }
+        return items.takeIf { it.isNotEmpty() }?.let { TimelineModel(title, it) }
+    }
+
+    /** rows may be arrays of cells or objects keyed by header; columns may be strings or {label|name|key}. */
+    fun table(raw: Map<String, Jv>, title: String): TableModel? {
+        val o = Jv.Obj(raw)
+        val colNodes = (o.first("columns", "headers", "header") as? Jv.Arr)?.items.orEmpty().take(12)
+        val keys = ArrayList<String>(); val headers = ArrayList<String>(); val align = ArrayList<String>()
+        for (c in colNodes) when (c) {
+            is Jv.Obj -> { val h = c.first("label", "title", "name", "key").text(60) ?: continue; headers += h; keys += c.first("key", "id", "name", "label").text(60) ?: h; align += c.first("align").text(8)?.lowercase()?.takeIf { it in setOf("left", "center", "right") } ?: "left" }
+            else -> { val h = c.text(60) ?: continue; headers += h; keys += h; align += "left" }
+        }
+        val rowNodes = (o.first("rows", "data", "items") as? Jv.Arr)?.items.orEmpty().take(200)
+        if (headers.isEmpty() && rowNodes.firstOrNull() is Jv.Obj) { // derive headers from the first object row
+            (rowNodes.first() as Jv.Obj).map.keys.take(12).forEach { headers += it; keys += it; align += "left" }
+        }
+        if (headers.isEmpty()) return null
+        val rows = rowNodes.mapNotNull { r ->
+            when (r) {
+                is Jv.Arr -> headers.indices.map { r.items.getOrNull(it).text(300).orEmpty() }
+                is Jv.Obj -> keys.map { k -> r.map[k].text(300).orEmpty() }
+                else -> null
+            }
+        }
+        if (rows.isEmpty()) return null
+        // right-align numeric-looking columns unless told otherwise
+        val finalAlign = align.mapIndexed { i, a -> if (a == "left" && rows.all { it[i].isBlank() || TableOps.number(it[i]) != null } && rows.any { it[i].isNotBlank() }) "right" else a }
+        return TableModel(title, headers, rows, finalAlign)
+    }
 
     // ---- gallery -------------------------------------------------------------------------------------
 

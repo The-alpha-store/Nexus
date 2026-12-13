@@ -47,21 +47,29 @@ assistant text ──► FenceScanner ──► RichContentParser.splitBlocks �
 
 ## 3. Component catalogue
 
-text, callout, choices, button (send/copy/open/toggle), switch, checkbox, radio, dropdown, slider, textinput (email/number/
-pattern/length), datepicker, progress, expandable, group, step, steps, form (multi-step, validation, local summary),
-summary (live), quiz, chart (bar/line/pie, multi-series, dataset dropdown), flow, network, image, gallery, demux, mux.
+**Controls & content:** text, callout, choices, button (send/copy/open/toggle), switch, checkbox, radio, dropdown, slider, textinput
+(email/number/pattern/length), datepicker, progress, chips.
+**Containers & layout:** group, expandable, step/steps, form (multi-step, validation, local summary), summary (live),
+`columns` (alias `grid`; drops to fewer columns on narrow screens), `tabs`/`tab` (selected tab kept in state).
+**Data & visuals:** quiz, chart (`bar line area stacked hbar pie donut`, multi-series, value labels, dataset dropdown), `stats`
+(KPI tiles with coloured delta), `timeline`, `table` (tap header to sort, numeric-aware; optional filter; stretches or scrolls),
+flow, network, image, gallery, demux, mux.
+
+### Markdown & math extras
+GitHub alerts (`> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]`), `<details><summary>`, `==highlight==`, `H~2~O`, `x^2^`, a small set of
+`:emoji:` shortcodes (never inside code), and LaTeX `pmatrix/bmatrix/vmatrix/cases/aligned`, `\binom`, `\mathbb`.
 
 ## 4. Files
 
-New: `richcontent/` (Jv, RichContentModels, ComponentRegistry, ComponentValidator, ModelBuilders, RichContentParser,
+New: `richcontent/` (ChartMath/GridLayout/TableOps, Jv, RichContentModels, ComponentRegistry, ComponentValidator, ModelBuilders, RichContentParser,
 FenceScanner, ComponentDispatcher, ComponentStateStore, QuizEngine, DigitalLogic, DiagramLayout) ·
 `ui/markdown/` (MarkdownSyntax, Latex, MathUi) · `ui/richcontent/` (RichRuntime, RichComponent, RichBlock, Controls, QuizUi,
-ChartsUi, DiagramsUi, MediaUi, LogicLabUi).
+ChartsUi, DiagramsUi, MediaUi, LogicLabUi, LayoutUi).
 Modified: `Markdown.kt` (renderer on the new parsers; `UserMessageText`, `LinkText`, `containsCodeFence`, fence splitter and
 CodeCard usage untouched), `MarkdownComponents.kt` (now only `ChatActions`), `ChatBubble.kt` (passes `messageId`),
 `AppViewModel.kt` (`componentStore`), `MainActivity.kt` (provides `LocalLiveState`), `ToolRegistry.kt` (system prompt),
 `build.gradle.kts` (Coil, opt-in `ExperimentalLayoutApi`, androidTest deps).
-`data/core/UiSpec.kt` is now unused by production code and left in place (its tests still pass); delete it when convenient.
+`data/core/UiSpec.kt`: the old `UiSpecParser` is no longer used by the renderer (its tests still pass), but `UrlPolicy` from that file is still used by `LinkText`; move it before deleting the file.
 
 ## 5. Dependencies
 
