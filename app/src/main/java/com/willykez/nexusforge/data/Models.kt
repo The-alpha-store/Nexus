@@ -15,7 +15,12 @@ data class ChatMessage(
     @SerialName("tool_call_id") val toolCallId: String? = null,
     val name: String? = null,
     /** Provider metadata for the whole message (Gemini thought signatures), echoed back verbatim. */
-    @SerialName("extra_content") val extraContent: JsonObject? = null
+    @SerialName("extra_content") val extraContent: JsonObject? = null,
+    /**
+     * Pictures attached to a user message. Stored with the conversation, but NEVER sent as a field: RequestEncoder
+     * turns them into the provider's multimodal `content` array and removes this key from the wire message.
+     */
+    val images: List<ImageAttachment>? = null
 )
 
 @Serializable
@@ -154,6 +159,10 @@ data class UiChatMessage(
     var reasoning: String = "",
     /** A short transient status, e.g. "Connection dropped, retrying (2/3)…". Cleared on success. */
     var notice: String? = null,
+    /** Pictures the user attached to this (user) message; shown as thumbnails in the bubble. */
+    val attachments: List<ImageAttachment> = emptyList(),
+    /** Code/text files and ZIPs attached to this (user) message; shown as chips in the bubble. */
+    val files: List<FileAttachment> = emptyList(),
     /** Which model produced this turn (shown next to the assistant name). */
     var modelLabel: String? = null,
     val timestamp: Long = System.currentTimeMillis()

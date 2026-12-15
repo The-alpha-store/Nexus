@@ -46,7 +46,7 @@ class AiClient(private val config: ProviderConfig) {
 
     /** Raw SSE `data:` payload lines, one per emission, terminated by [DONE] or close(). */
     fun streamChatCompletion(request: ChatRequest): Flow<String> = callbackFlow {
-        val body = json.encodeToString(request)
+        val body = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { RequestEncoder.encode(json, request) }
             .toRequestBody("application/json; charset=utf-8".toMediaType())
 
         val builder = Request.Builder()

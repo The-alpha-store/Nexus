@@ -18,12 +18,30 @@ object ProviderCompat {
     private const val KEEP_RECENT_MESSAGES = 10
     private val lenient = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
 
-    fun prepare(messages: List<ChatMessage>, baseUrl: String): List<ChatMessage> {
-        val repaired = trimContext(repair(messages))
+    fun prepare(messages: List<ChatMessage>, baseUrl: String, supportsImages: Boolean = true): List<ChatMessage> {
+        val repaired = applyImagePolicy(trimContext(repair(messages)), supportsImages)
         if (GeminiCompat.isGemini(baseUrl)) return GeminiCompat.prepareMessages(repaired, baseUrl)
         return repaired.map { m ->
             val hasExtra = m.extraContent != null || m.toolCalls?.any { it.extraContent != null } == true
             if (!hasExtra) m else m.copy(extraContent = null, toolCalls = m.toolCalls?.map { it.copy(extraContent = null) })
+        }
+    }
+
+    /**
+     * Pictures are expensive and not every model can see them. Resend only the most recent ones, and when the model
+     * can't view images at all, replace them with a note instead of sending something the provider would reject.
+     */
+    fun applyImagePolicy(messages: List<ChatMessage>, supportsImages: Boolean): List<ChatMessage> {
+        if (messages.none { !it.images.isNullOrEmpty() }) return messages
+        val keep = if (supportsImages) com.willykez.nexusforge.attachments.ImageContextPolicy.keep(messages.map { it.images?.size ?: 0 }) else emptySet()
+        return messages.mapIndexed { i, m ->
+            val imgs = m.images
+            if (imgs.isNullOrEmpty() || i in keep) m
+            else {
+                val note = if (supportsImages) com.willykez.nexusforge.attachments.ImageContextPolicy.omittedNote(imgs.map { it.name })
+                else com.willykez.nexusforge.attachments.ImageContextPolicy.unsupportedNote(imgs.size)
+                m.copy(content = (m.content.orEmpty() + "\n" + note).trim(), images = null)
+            }
         }
     }
 

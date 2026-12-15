@@ -1,5 +1,9 @@
 package com.willykez.nexusforge.ui.screens
 
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.foundation.BorderStroke
 import kotlinx.coroutines.flow.drop
 import androidx.compose.runtime.snapshotFlow
@@ -126,8 +130,32 @@ fun ChatScreen(
     onUndo: (String) -> Unit = {},
     onSetMode: (AgentMode) -> Unit = {},
     onSetThinking: (String) -> Unit = {},
-    onShareChat: () -> Unit = {}
+    onShareChat: () -> Unit = {},
+    onAttachImages: (List<android.net.Uri>) -> Unit = {},
+    onRemovePendingImage: (String) -> Unit = {},
+    onAttachFiles: (List<android.net.Uri>) -> Unit = {},
+    onRemovePendingFile: (String) -> Unit = {}
 ) {
+    var showAttachSheet by remember { mutableStateOf(false) }
+    val filePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> onAttachFiles(uris) }
+    val imagePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(com.willykez.nexusforge.attachments.ImageRules.MAX_IMAGES)
+    ) { uris -> onAttachImages(uris) }
+    if (showAttachSheet) {
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { showAttachSheet = false }) {
+            AttachOption(androidx.compose.material.icons.Icons.Default.AddPhotoAlternate, "Photos", "Pictures the model can look at") {
+                showAttachSheet = false
+                imagePicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }
+            AttachOption(androidx.compose.material.icons.Icons.Default.AttachFile, "Files & ZIP", "Code, XML, Gradle, text — or a .zip opened as a project") {
+                showAttachSheet = false
+                filePicker.launch(arrayOf("*/*"))
+            }
+            androidx.compose.foundation.layout.Spacer(Modifier.height(24.dp))
+        }
+    }
     var draft by remember { mutableStateOf(TextFieldValue("")) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -220,6 +248,7 @@ fun ChatScreen(
                         when (turn) {
                             is UserTurn -> UserBubble(
                                 turn.message.text,
+                                attachments = turn.message.attachments, files = turn.message.files,
                                 onEdit = if (state.isAgentRunning) null else ({ editing = turn.message.id to turn.message.text }),
                                 showEditButton = turn.key == turns.lastOrNull { it is UserTurn }?.key
                             )
@@ -306,12 +335,16 @@ fun ChatScreen(
             modelReady = isReady,
             onPickModel = onOpenProviderPicker,
             contextTokens = state.contextTokens,
+            onAttach = { showAttachSheet = true },
+            hasAttachments = state.pendingImages.isNotEmpty() || state.pendingFiles.isNotEmpty(),
             onMention = {
                 val t = draft.text
                 val ins = if (t.isEmpty() || t.last().isWhitespace()) "@" else " @"
                 draft = TextFieldValue(t + ins, TextRange((t + ins).length))
             },
             topStrip = {
+                if (state.pendingImages.isNotEmpty()) com.willykez.nexusforge.ui.components.PendingImageStrip(state.pendingImages, onRemovePendingImage)
+                com.willykez.nexusforge.ui.components.PendingFileStrip(state.pendingFiles, onRemovePendingFile)
                 Row(Modifier.padding(start = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ProjectChip(
                         name = state.activeProject?.name ?: "Pick a project",
@@ -477,6 +510,21 @@ private fun HeroCard(suggestion: HeroSuggestion, onClick: () -> Unit) {
                 suggestion.subtitle, style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp)
             )
+        }
+    }
+}
+
+
+@Composable
+private fun AttachOption(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 14.dp).testTag("attach-option-$title"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+        Column(Modifier.padding(start = 16.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

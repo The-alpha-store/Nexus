@@ -392,7 +392,9 @@ private fun NexusForgeAppBody(viewModel: AppViewModel) {
                                 onOpenFileTree = viewModel::openFileTreeSheet,
                                 onContinue = viewModel::continueTurn, onUndo = viewModel::undoRun,
                                 onSetMode = viewModel::setAgentMode, onSetThinking = viewModel::setThinkingLevel,
-                                onShareChat = { shareText(shareContext, viewModel.exportChatMarkdown()) }
+                                onShareChat = { shareText(shareContext, viewModel.exportChatMarkdown()) },
+                                onAttachImages = viewModel::attachImages, onRemovePendingImage = viewModel::removePendingImage,
+                                onAttachFiles = viewModel::attachFiles, onRemovePendingFile = viewModel::removePendingFile
                             )
                         }
                         Row(Modifier.weight(0.42f)) {
@@ -409,7 +411,9 @@ private fun NexusForgeAppBody(viewModel: AppViewModel) {
                                 onOpenFileTree = viewModel::openFileTreeSheet,
                                 onContinue = viewModel::continueTurn, onUndo = viewModel::undoRun,
                                 onSetMode = viewModel::setAgentMode, onSetThinking = viewModel::setThinkingLevel,
-                                onShareChat = { shareText(shareContext, viewModel.exportChatMarkdown()) }
+                                onShareChat = { shareText(shareContext, viewModel.exportChatMarkdown()) },
+                                onAttachImages = viewModel::attachImages, onRemovePendingImage = viewModel::removePendingImage,
+                                onAttachFiles = viewModel::attachFiles, onRemovePendingFile = viewModel::removePendingFile
                             )
                             AppTab.WORKSPACE -> WorkspaceHost(state, viewModel, onAttachFolder = { folderPicker.launch(null) }, onImportZip = { zipPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) })
                             AppTab.ORGANIZER -> OrganizerHost(state, viewModel)

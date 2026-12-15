@@ -128,6 +128,10 @@ data class AppUiState(
     // chat
     val sessionId: String = UUID.randomUUID().toString(),
     val messages: List<UiChatMessage> = emptyList(),
+    /** Pictures chosen for the NEXT message; moved onto it when it is sent. */
+    val pendingImages: List<com.willykez.nexusforge.data.ImageAttachment> = emptyList(),
+    /** Code/text files and ZIPs chosen for the NEXT message. */
+    val pendingFiles: List<com.willykez.nexusforge.data.FileAttachment> = emptyList(),
     val isAgentRunning: Boolean = false,
     val statusLabel: String = "Idle",
     val error: String? = null,
@@ -611,9 +615,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun editAndResend(messageId: String, newText: String) {
         val s = _state.value
-        if (s.isAgentRunning || newText.isBlank()) return
         val uiIdx = s.messages.indexOfFirst { it.id == messageId && it.role == "user" }
         if (uiIdx < 0) return
+        val keptPictures = s.messages[uiIdx].attachments   // editing the words keeps the pictures and files
+        val keptFiles = s.messages[uiIdx].files
+        if (s.isAgentRunning || (newText.isBlank() && keptPictures.isEmpty() && keptFiles.isEmpty())) return
         val ordinal = s.messages.take(uiIdx).count { it.role == "user" }
         var seen = -1
         var apiIdx = -1
@@ -625,13 +631,125 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (apiIdx < 0) return
         while (apiMessages.size > apiIdx) apiMessages.removeAt(apiMessages.lastIndex)
-        _state.update { it.copy(messages = it.messages.take(uiIdx)) }
+        _state.update { it.copy(messages = it.messages.take(uiIdx), pendingImages = keptPictures, pendingFiles = keptFiles) }
         sendMessage(newText)
+    }
+
+    private val attachmentStore by lazy { com.willykez.nexusforge.attachments.AttachmentStore(getApplication()) }
+    private val visionLookedUp = mutableSetOf<String>()
+
+    /**
+     * OpenRouter says which of its models take images (`architecture.input_modalities`); ask once per provider so the
+     * check is exact for free models instead of a guess from the name. Failures are ignored: unknown means "try it".
+     */
+    private suspend fun ensureVisionKnown(profile: ProviderProfile) {
+        if (!com.willykez.nexusforge.attachments.VisionCache.isOpenRouter(profile.baseUrl)) return
+        val key = profile.baseUrl.trim().trimEnd('/').lowercase()
+        if (!visionLookedUp.add(key)) return
+        ModelDiscovery.fetch(profile.baseUrl, profile.apiKey).onSuccess { d ->
+            d.models.forEach { m -> m.acceptsImages?.let { com.willykez.nexusforge.attachments.VisionCache.report(profile.baseUrl, m.id, it) } }
+        }.onFailure { visionLookedUp.remove(key) }
+    }
+
+    /** Called with the pictures chosen in the system photo picker. Each is downscaled, stripped of metadata and stored privately. */
+    fun attachImages(uris: List<android.net.Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val room = com.willykez.nexusforge.attachments.ImageRules.room(_state.value.pendingImages.size)
+            if (room == 0) { _snackbar.emit("Up to ${com.willykez.nexusforge.attachments.ImageRules.MAX_IMAGES} pictures per message."); return@launch }
+            _state.value.activeProviderProfile?.let { p ->
+                ensureVisionKnown(p)
+                if (com.willykez.nexusforge.attachments.VisionCache.vision(p.baseUrl, p.model) == com.willykez.nexusforge.attachments.Vision.NO) {
+                    _snackbar.emit("${p.model} can't view images. Pick a vision model (any Gemini works).")
+                    return@launch
+                }
+            }
+            if (uris.size > room) _snackbar.emit("Only $room more picture${if (room == 1) "" else "s"} fit in this message.")
+            val results = uris.take(room).map { attachmentStore.importImage(it) }
+            results.firstOrNull { it.isFailure }?.exceptionOrNull()?.let { _snackbar.emit("Couldn't use that picture: ${it.message}") }
+            val added = results.mapNotNull { it.getOrNull() }
+            if (added.isNotEmpty()) _state.update { it.copy(pendingImages = it.pendingImages + added) }
+        }
+    }
+
+    /**
+     * Files chosen from the document picker. Each is classified by name, MIME type and (if needed) its first bytes:
+     * pictures go through [attachImages], .zip files are opened as a project, code/text files are inlined, and
+     * anything else (APK, JAR, keystore, PDF…) is refused with the reason.
+     */
+    fun attachFiles(uris: List<android.net.Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val pictureUris = mutableListOf<android.net.Uri>()
+            for (uri in uris) {
+                val src = attachmentStore.inspect(uri)
+                when (val kind = com.willykez.nexusforge.attachments.FileRules.classify(src.name, src.mime, src.head)) {
+                    is com.willykez.nexusforge.attachments.FileKind.Image -> pictureUris += uri
+                    is com.willykez.nexusforge.attachments.FileKind.Unsupported -> _snackbar.emit("Can't attach ${src.name}: ${kind.reason}.")
+                    is com.willykez.nexusforge.attachments.FileKind.Zip -> attachZip(uri, src.name)
+                    is com.willykez.nexusforge.attachments.FileKind.Text -> {
+                        if (_state.value.pendingFiles.size >= com.willykez.nexusforge.attachments.FileRules.MAX_FILES) {
+                            _snackbar.emit("Up to ${com.willykez.nexusforge.attachments.FileRules.MAX_FILES} files per message."); continue
+                        }
+                        attachmentStore.importText(uri, src.name)
+                            .onSuccess { f ->
+                                _state.update { it.copy(pendingFiles = it.pendingFiles + f) }
+                                f.warnings.firstOrNull()?.let { w -> _snackbar.emit("${f.name} may contain $w. It goes to the model if you send it; remove it if that's not what you want.") }
+                            }
+                            .onFailure { _snackbar.emit("Couldn't attach ${src.name}: ${it.message}.") }
+                    }
+                }
+            }
+            if (pictureUris.isNotEmpty()) attachImages(pictureUris)
+        }
+    }
+
+    /** A ZIP becomes a real sandbox project (same safe extraction as Import ZIP), so the agent can browse, edit and re-export it. */
+    private suspend fun attachZip(uri: android.net.Uri, displayName: String) {
+        if (_state.value.isAgentRunning) { _snackbar.emit("Wait for the current reply to finish before attaching a ZIP."); return }
+        if (_state.value.pendingFiles.any { it.kind == "zip" }) { _snackbar.emit("One ZIP per message."); return }
+        val app = getApplication<Application>()
+        val name = displayName.removeSuffix(".zip").removeSuffix(".ZIP").ifBlank { "Attached zip" }
+        _snackbar.emit("Opening $displayName as a project…")
+        val project = projectStore.createSandbox(name)
+        val result = withContext(Dispatchers.IO) { runCatching { extractZip(app, uri, project) } }
+        val count = result.getOrDefault(0)
+        if (count == 0) {
+            projectStore.delete(project.id)
+            syncProjects()
+            _snackbar.emit(result.exceptionOrNull()?.let { "Couldn't read $displayName: ${it.message}" } ?: "No files found in $displayName.")
+            return
+        }
+        syncProjects()
+        val fresh = projectStore.get(project.id) ?: project
+        selectProject(fresh)
+        val tree = runCatching { engineFor(fresh.source).listFilesAsText("") }.getOrDefault("")
+        val att = com.willykez.nexusforge.data.FileAttachment(
+            id = java.util.UUID.randomUUID().toString(), name = displayName, kind = "zip", projectName = fresh.name, fileCount = count,
+            summary = com.willykez.nexusforge.attachments.FilePrompt.zipNote(displayName, fresh.name, count, tree)
+        )
+        _state.update { it.copy(pendingFiles = it.pendingFiles + att) }
+        _snackbar.emit("Opened \"${fresh.name}\" ($count files). It is now the active project.")
+    }
+
+    fun removePendingFile(id: String) {
+        val gone = _state.value.pendingFiles.firstOrNull { it.id == id } ?: return
+        _state.update { it.copy(pendingFiles = it.pendingFiles.filterNot { f -> f.id == id }) }
+        attachmentStore.delete(gone)
+        if (gone.kind == "zip") viewModelScope.launch { _snackbar.emit("Removed from the message. The project \"${gone.projectName}\" stays in your projects.") }
+    }
+
+    fun removePendingImage(id: String) {
+        val gone = _state.value.pendingImages.firstOrNull { it.id == id } ?: return
+        _state.update { it.copy(pendingImages = it.pendingImages.filterNot { p -> p.id == id }) }
+        attachmentStore.delete(gone)
     }
 
     fun sendMessage(rawText: String) {
         val prompt = rawText.trim()
-        if (prompt.isBlank() || _state.value.isAgentRunning) return
+        val pictures = _state.value.pendingImages
+        val files = _state.value.pendingFiles
+        if ((prompt.isBlank() && pictures.isEmpty() && files.isEmpty()) || _state.value.isAgentRunning) return
         val engine = workspaceEngine
         val project = _state.value.activeProject
         if (engine == null || project == null) {
@@ -646,7 +764,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        _state.update { it.copy(messages = it.messages + UiChatMessage(role = "user", text = prompt), error = null) }
+        _state.update { it.copy(messages = it.messages + UiChatMessage(role = "user", text = prompt, attachments = pictures, files = files), pendingImages = emptyList(), pendingFiles = emptyList(), error = null) }
         chatChannel.planApproved = false // every new request gets its own plan in plan mode
 
         agentJob = viewModelScope.launch {
@@ -654,7 +772,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val system = buildSystemMessage(engine, project)
             // Rebuilt on every message: the layout snapshot, mode and instructions are always current.
             if (apiMessages.isEmpty()) apiMessages.add(system) else if (apiMessages[0].role == "system") apiMessages[0] = system else apiMessages.add(0, system)
-            apiMessages.add(ChatMessage(role = "user", content = expandedPrompt))
+            var content = expandedPrompt
+            if (files.isNotEmpty()) {
+                // Text files are inlined (within a budget); a ZIP was already extracted into the open project, so it only adds a note.
+                val loaded = withContext(Dispatchers.IO) {
+                    files.filter { it.kind == "text" }.mapNotNull { f -> attachmentStore.loadText(f)?.let { com.willykez.nexusforge.attachments.LoadedFile(f.name, f.language, it) } }
+                }
+                content = com.willykez.nexusforge.attachments.FilePrompt.build(content, loaded).content
+                files.filter { it.kind == "zip" }.forEach { z -> content = (content + "\n\n" + z.summary).trim() }
+            }
+            if (content.isBlank()) content = if (pictures.size == 1) "(see the attached picture)" else "(see the attached pictures)"
+            apiMessages.add(ChatMessage(role = "user", content = content, images = pictures.ifEmpty { null }))
             runChat(engine, providerProfile)
         }
     }
@@ -754,6 +882,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 UiChatMessage(
                     role = pm.role, text = text, isError = pm.isError, errorMessage = errorMessage,
                     modelLabel = pm.modelLabel, timestamp = pm.timestamp ?: System.currentTimeMillis(),
+                    attachments = pm.attachments, files = pm.files,
                     toolChips = if (pm.toolChips.isNotEmpty()) pm.toolChips.map { pc ->
                         val st = runCatching { ToolStatus.valueOf(pc.status) }.getOrDefault(ToolStatus.DONE)
                         ToolChip(
@@ -823,7 +952,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                     content = c.content?.take(64_000), isNewFile = c.isNewFile, detail = c.detail, before = c.before?.take(64_000)
                                 )
                             },
-                            errorMessage = m.errorMessage, modelLabel = m.modelLabel, timestamp = m.timestamp
+                            errorMessage = m.errorMessage, modelLabel = m.modelLabel, timestamp = m.timestamp,
+                            attachments = m.attachments, files = m.files
                         )
                     }
                 )

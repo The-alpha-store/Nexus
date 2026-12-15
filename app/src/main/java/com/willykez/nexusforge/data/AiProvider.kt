@@ -28,7 +28,7 @@ data class AiProvider(
 }
 
 /** A model returned by a provider's /models endpoint. */
-data class DiscoveredModel(val id: String, val label: String, val isFree: Boolean)
+data class DiscoveredModel(val id: String, val label: String, val isFree: Boolean, val acceptsImages: Boolean? = null)
 
 /** Quick-start values for the add-provider form. A shortcut, never a requirement. */
 data class ProviderPreset(val name: String, val baseUrl: String, val suggestedModels: List<String>, val note: String)

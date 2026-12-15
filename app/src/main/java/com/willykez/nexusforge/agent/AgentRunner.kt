@@ -186,7 +186,7 @@ class AgentRunner(
 
                 var request = ChatRequest(
                     model = profile.model,
-                    messages = ProviderCompat.prepare(ch.apiMessages().toList(), profile.baseUrl),
+                    messages = ProviderCompat.prepare(ch.apiMessages().toList(), profile.baseUrl, com.willykez.nexusforge.attachments.VisionCache.allowsImages(profile.baseUrl, profile.model)),
                     tools = offered,
                     stream = true,
                     temperature = cfg.temperature.toDouble(),

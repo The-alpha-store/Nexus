@@ -66,7 +66,10 @@ object ModelDiscovery {
             val pricing = obj["pricing"] as? JsonObject
             val free = id.endsWith(":free") ||
                 (pricing != null && (pricing["prompt"] as? JsonPrimitive)?.contentOrNull == "0" && (pricing["completion"] as? JsonPrimitive)?.contentOrNull == "0")
-            DiscoveredModel(id, label, free)
+            val arch = obj["architecture"] as? JsonObject
+            val inputs = (arch?.get("input_modalities") as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            val modality = (arch?.get("modality") as? JsonPrimitive)?.contentOrNull
+            DiscoveredModel(id, label, free, com.willykez.nexusforge.attachments.VisionSupport.fromModalities(inputs, modality))
         }.distinctBy { it.id }.sortedWith(compareByDescending<DiscoveredModel> { it.isFree }.thenBy { it.id })
     }
 }

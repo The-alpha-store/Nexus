@@ -105,6 +105,7 @@ dependencies {
 
     // Images in replies (Markdown ![alt](url), image + gallery components)
     implementation("io.coil-kt:coil-compose:2.6.0")
+    implementation("androidx.exifinterface:exifinterface:1.3.7") // picture orientation when attaching photos
 
     // Persistence
     implementation("androidx.datastore:datastore-preferences:1.1.1")

@@ -125,7 +125,7 @@ fun groupTurns(messages: List<UiChatMessage>): List<ChatTurn> {
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun UserBubble(text: String, modifier: Modifier = Modifier, onEdit: (() -> Unit)? = null, showEditButton: Boolean = false) {
+fun UserBubble(text: String, modifier: Modifier = Modifier, onEdit: (() -> Unit)? = null, showEditButton: Boolean = false, attachments: List<com.willykez.nexusforge.data.ImageAttachment> = emptyList(), files: List<com.willykez.nexusforge.data.FileAttachment> = emptyList()) {
     val hasCode = remember(text) { containsCodeFence(text) }
     // Long messages (pasted logs, whole files) start collapsed to a short preview, like Gemini; a chevron opens them.
     val isLong = remember(text) { text.length > 360 || text.count { it == '\n' } >= 7 }
@@ -150,8 +150,12 @@ fun UserBubble(text: String, modifier: Modifier = Modifier, onEdit: (() -> Unit)
                         .combinedClickable(onClick = { if (isLong) expanded = !expanded }, onLongClick = { menuOpen = true })
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    Column {
-                        if (isLong && !expanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(if ((attachments.isNotEmpty() || files.isNotEmpty()) && text.isNotBlank()) 8.dp else 0.dp)) {
+                        SentImageStrip(attachments)
+                        SentFileChips(files)
+                        if (text.isBlank()) {
+                            // picture-only message: nothing to print
+                        } else if (isLong && !expanded) {
                             Text(
                                 text.trim(), style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.fillMaxWidth()
