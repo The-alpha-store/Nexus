@@ -102,17 +102,13 @@ class AttachmentStore(private val context: Context) {
         }
         if (size > ImageRules.MAX_SOURCE_BYTES) throw IllegalArgumentException("that picture is too large (${ImageRules.describeBytes(size)})")
 
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: throw IllegalArgumentException("couldn't open it")
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IllegalArgumentException("couldn't read it as a picture")
-
-        val opts = BitmapFactory.Options().apply { inSampleSize = ImageRules.sampleSize(bounds.outWidth, bounds.outHeight) }
-        var bmp = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: throw IllegalArgumentException("couldn't decode it")
+        val (decoded, rotatedAlready) = decodeScaled(uri)
+        var bmp = decoded
 
         val orientation = runCatching {
             resolver.openInputStream(uri)?.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
         }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
-        bmp = oriented(bmp, orientation)
+        if (!rotatedAlready) bmp = oriented(bmp, orientation)
 
         val (tw, th) = ImageRules.targetSize(bmp.width, bmp.height)
         if (tw != bmp.width || th != bmp.height) bmp = Bitmap.createScaledBitmap(bmp, tw, th, true)
@@ -131,6 +127,36 @@ class AttachmentStore(private val context: Context) {
         file.writeBytes(data)
         val base = ImageRules.safeName(displayName).substringBeforeLast('.', ImageRules.safeName(displayName))
         return ImageAttachment(id = id, name = "$base.jpg", path = file.absolutePath, mime = "image/jpeg", width = bmp.width, height = bmp.height, bytes = data.size.toLong())
+    }
+
+    /**
+     * Decodes at roughly [ImageRules.MAX_EDGE]. NOTE: BitmapFactory returns null when inJustDecodeBounds is set, so the
+     * bounds pass must not be treated as "couldn't open" (that bug made every picture fail). If BitmapFactory can't
+     * decode the file (e.g. HEIC on some devices) and the OS has ImageDecoder (API 28+), that is tried next.
+     * Returns the bitmap and whether the rotation from EXIF has already been applied.
+     */
+    private fun decodeScaled(uri: Uri): Pair<Bitmap, Boolean> {
+        val resolver = context.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val stream = resolver.openInputStream(uri) ?: throw IllegalArgumentException("Android didn't give the app access to that file; try picking it again")
+        stream.use { BitmapFactory.decodeStream(it, null, bounds) }          // result is null by design; the size is in [bounds]
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            val opts = BitmapFactory.Options().apply { inSampleSize = ImageRules.sampleSize(bounds.outWidth, bounds.outHeight) }
+            val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+            if (decoded != null) return decoded to false
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            val bmp = runCatching {
+                val source = android.graphics.ImageDecoder.createSource(resolver, uri)
+                android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE   // software bitmaps can be re-compressed
+                    val (w, h) = ImageRules.targetSize(info.size.width, info.size.height)
+                    if (w > 0 && h > 0) decoder.setTargetSize(w, h)
+                }
+            }.getOrNull()
+            if (bmp != null) return bmp to true       // ImageDecoder already applied the EXIF rotation
+        }
+        throw IllegalArgumentException("couldn't decode it as a picture")
     }
 
     /** JPEG bytes within the size budget, or null when even the lowest quality is too big. */
